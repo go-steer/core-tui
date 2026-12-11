@@ -336,3 +336,20 @@ jobs:
       - name: Vuln scan
         if: needs.changes.outputs.docs_only != 'true'
         run: dev/ci/presubmits/verify-vuln
+
+  licenses:
+    name: licenses
+    needs: changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        if: needs.changes.outputs.docs_only != 'true'
+      - uses: actions/setup-go@v5
+        if: needs.changes.outputs.docs_only != 'true'
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+          cache-dependency-path: '**/go.sum'
+      - name: Verify dependency licenses
+        if: needs.changes.outputs.docs_only != 'true'
+        run: dev/ci/presubmits/verify-licenses
