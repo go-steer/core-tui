@@ -145,7 +145,7 @@ Conventions worth knowing at agent prompt time:
 
 - **Run presubmits before every push.** `dev/ci/presubmits/*` are the
   same scripts CI runs. Full sweep:
-  `dev/ci/presubmits/{build,lint-go,test-unit,verify-go-format,verify-mod-tidy,vet,verify-vuln}`,
+  `dev/ci/presubmits/{build,lint-go,test-unit,verify-go-format,verify-mod-tidy,vet,verify-vuln,verify-licenses}`,
   plus `verify-coverage` (needs the `coverage.out` that `test-unit`
   writes) and `verify-apidiff`. Or just `dev/tools/ci`, which runs all of
   them in that order.

@@ -34,6 +34,7 @@ dev/
 │   ├── fix-go-format      # gofmt -s -w + goimports -w (auto-fix)
 │   ├── verify-mod-tidy    # `go mod tidy` clean check
 │   ├── verify-vuln        # govulncheck ./...
+│   ├── verify-licenses    # go-licenses permissive-only allowlist check
 │   ├── verify-coverage    # N-TEST floor (reads test-unit's coverage.out)
 │   ├── verify-apidiff     # exported-API diff vs the last release tag
 │   ├── add-license-headers # bulk-applier for SPDX + copyright headers
@@ -48,6 +49,7 @@ dev/
         ├── verify-go-format
         ├── verify-mod-tidy
         ├── verify-vuln
+        ├── verify-licenses
         ├── verify-coverage
         └── verify-apidiff
 ```
@@ -129,6 +131,7 @@ the older SPDX-shorthand variant) to the current canonical form.
 | golangci-lint | v2.12.1    | `dev/tools/lint-go` (`GOLANGCI_LINT_VERSION` env var)      |
 | goimports     | latest     | `dev/tools/fix-go-format`, `dev/tools/verify-go-format`    |
 | govulncheck   | latest     | `dev/tools/verify-vuln`                                    |
+| go-licenses   | v2.0.1     | `dev/tools/verify-licenses`                                |
 | apidiff       | pinned     | `dev/tools/verify-apidiff` (`APIDIFF_VERSION`)             |
 
 `apidiff` is pinned to a pseudo-version because `golang.org/x/exp`

@@ -55,6 +55,7 @@ STEPS=(
   # than re-running a 90-second suite to recompute a number it already has.
   "coverage        dev/tools/verify-coverage"
   "vuln            dev/tools/verify-vuln"
+  "licenses        dev/tools/verify-licenses"
 )
 
 failures=()
