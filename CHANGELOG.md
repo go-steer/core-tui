@@ -25,6 +25,12 @@ The wire protocol in [`docs/sse-event-stream-protocol.md`](./docs/sse-event-stre
 
 ## [Unreleased]
 
+### Fixed
+
+- **Idle wakes with a queued inbox now start the `↻` auto-continue turn (R-WAKE-4, #375, #378).** Previously `maybeAutoContinue` only ran on turn end, so background subagent reports delivered to the inbox while an embedded TUI was idle sat until the operator typed another prompt. Idle wakes now drain and submit through the same auto-continue path (honoring `AutoContinueFromInbox`, `AutoContinueCap`, operator holds, and pending queue suppression).
+- **Concise one-line wake system row (R-WAKE-2, #376, #378).** Shrunk the ~90-word wake transcript notice to a single line (`wake — nothing queued · /subagents for status` when an idle `InboxDrainer` confirms the inbox is empty, or `wake — signal received · /subagents for status` otherwise), and dropped it altogether when the wake starts a `↻` turn or hits the auto-continue cap.
+- **Remote TUI `/abandon` closes a stuck live spinner stretch (#379).** Receiving a `resumed` event with `mode: "abandon"` now calls `endLiveStretch()`, clearing the spinner and in-progress block when an operator inject armed the live stretch against a host whose `turn_state` stayed `idle`.
+
 ## [0.32.0] — 2026-10-11
 
 You can open a running subagent from the running-tasks bar. Press ↓ from an empty input to step onto the bar, pick a row, and press enter to watch that subagent's turn log as it runs. No API change, and nothing a host has to change.

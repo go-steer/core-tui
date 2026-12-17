@@ -249,6 +249,14 @@ func (m *model) narratePauseTransition(wasPaused bool, next pauseInfo, mode stri
 		}
 	case wasPaused:
 		m.history.Append(Message{Role: RoleSystem, Text: resumedSystemText(mode)})
+		// Abandoning a held turn leaves the agent idle, so any live
+		// stretch armed before the hold (e.g. an operator inject on a
+		// host that stayed idle, where Interrupted was false on pause
+		// and no turn_state transition ever fires) must end here too
+		// (issue #379).
+		if mode == ResumeModeAbandon {
+			m.endLiveStretch()
+		}
 	}
 }
 

@@ -1286,41 +1286,7 @@ func (m *model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshAndScroll()
 		return m, nil
 	case pauseEventMsg:
-		// Spec §2.8. The host owns the gate; this is the fast path
-		// telling us it moved. The PauseState poll is the slow path
-		// that catches a client which attached after the fact.
-		if msg.gen != m.sessionGen {
-			return m, m.eventListener()
-		}
-		// Only a LiveAgent host learns the gate from these frames. A
-		// per-turn host has no standing stream, so they arrive as a
-		// replayed backlog when the next turn opens a subscription: a
-		// hold that ended minutes ago re-armed the gate here, and the
-		// poll a second later narrated a "Resumed." nobody had asked
-		// for, with lastResumeMode long since spent. There the poll is
-		// the only timely source and it owns the state outright
-		// (issue #280; see narratePauseTransition).
-		if !m.liveMode {
-			return m, m.liveStreamRenderCmd()
-		}
-		next, changed := m.pause.applyEvent(msg.event, m.nowFn())
-		if !changed {
-			return m, m.liveStreamRenderCmd()
-		}
-		wasPaused := m.pause.Paused
-		m.pause = next
-		// Re-budget before rendering: the banner's rows are charged in
-		// allocateChrome, which only runs from resize(), and nothing
-		// else on this path calls it — refreshAndScroll resizes only
-		// when the textarea's line count changed. Without this the
-		// viewport keeps the rows the banner is now also using, the
-		// composed frame is two or three rows over m.height, and
-		// clipFrame takes the difference off the bottom: the footer
-		// and the lower half of the input box.
-		m.resize()
-		m.narratePauseTransition(wasPaused, next, msg.event.Mode)
-		m.refreshAndScroll()
-		return m, m.liveStreamRenderCmd()
+		return m.handlePauseEventMsg(msg)
 	case pauseDoneMsg:
 		// Success stays quiet in the transcript: the paused banner is
 		// the confirmation, and the host's pause event appends the
@@ -1363,53 +1329,7 @@ func (m *model) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case wakeMsg:
-		if msg.src != m.wakeCh || msg.epoch != m.wakeSlot.epoch {
-			// From a listener a session switch has since released, on
-			// the outgoing agent's channel or before an A → B → A
-			// switch back to it (issue #355). The wake was the old
-			// session's; reporting it here would tell the operator the
-			// agent they just attached to asked for attention. No
-			// re-arm: the current slot is untouched.
-			return m, nil
-		}
-		m.wakeSlot.delivered()
-		// Issue #7: the wake signal also fires whenever Inject() is
-		// called by the queue panel (operator typed during streaming).
-		// In that case the operator can already see the queued entry
-		// in the panel — surfacing a "background subagent's report"
-		// system message is both wrong and confusing. Suppress the
-		// noisy half (toast + system row) when the queue has a
-		// pending entry; the wake subscription itself still re-issues.
-		if m.hasPendingQueueEntry() {
-			return m, m.wakeListener()
-		}
-		// Transient toast says "something wants attention"; the
-		// permanent history entry outlives the 4s toast TTL so the
-		// operator can scroll back later and see when each wake
-		// fired. The row is kept for that reason and no other — it
-		// is the only durable record of an event that has no other
-		// trace in the transcript.
-		//
-		// Neither may assert WHAT woke the agent. The signal is a
-		// bare `<-chan struct{}` (WakeRequester) carrying no payload,
-		// and the two things that fire it are indistinguishable from
-		// here: a host draining a background subagent's alert into
-		// the channel, and an operator or scheduler asking the loop
-		// to look now with nothing behind it. The old copy stated
-		// that an alert was waiting in the inbox, which is a fact
-		// about the first case only, and false for a bare wake where
-		// the inbox is empty. See docs/sse-event-stream-protocol.md
-		// §2.9 and go-steer/core-agent#802.
-		m.toast = "⚠ wake — something asked the agent to look now · /subagents for status"
-		m.toastSetAt = time.Now()
-		m.history.Append(Message{
-			Role: RoleSystem,
-			Text: "Wake signal received — something out of band asked the agent to look at its work again. The signal carries no detail, so this row cannot say what raised it. If a host-side alert did (typically a background subagent's report) it is sitting in the inbox, and anything in the inbox is prepended to the model's context on your next turn; a bare wake request carries nothing with it. Run /subagents to see which subagents have run recently.",
-		})
-		m.refreshViewport()
-		// Re-issue both the wake subscription (drain the next one)
-		// and a tick that auto-clears the toast after toastTTL.
-		return m, tea.Batch(m.wakeListener(), toastTick())
+		return m.handleWakeMsg(msg)
 	case permissionRequestMsg:
 		p, _ := m.opts.Prompter.(*Prompter)
 		if msg.src != p || msg.epoch != m.promptSlot.epoch {
@@ -2618,8 +2538,10 @@ func (m *model) submitTurnAs(text string, in TurnInput) {
 		text += m.autoContinueFiles(in.Drained)
 	} else {
 		text = m.expandAndReport(text)
+		// Auto-continue turns never consume m.input; leave any
+		// operator draft in the composer intact (issue #375).
+		m.input.Reset()
 	}
-	m.input.Reset()
 	m.state = stateStreaming
 	// Origin for the thinking line's elapsed readout (issue #111).
 	// Through m.nowFn so tests can pin it.
@@ -3913,4 +3835,95 @@ func (m *model) paletteInsert() {
 		m.palette = nil
 		m.resize()
 	}
+}
+
+// handlePauseEventMsg folds a live pause/resume event into model state.
+func (m *model) handlePauseEventMsg(msg pauseEventMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.sessionGen {
+		return m, m.eventListener()
+	}
+	// Only a LiveAgent host learns the gate from these frames. A
+	// per-turn host has no standing stream, so they arrive as a
+	// replayed backlog when the next turn opens a subscription: a
+	// hold that ended minutes ago re-armed the gate here, and the
+	// poll a second later narrated a "Resumed." nobody had asked
+	// for, with lastResumeMode long since spent. There the poll is
+	// the only timely source and it owns the state outright
+	// (issue #280; see narratePauseTransition).
+	if !m.liveMode {
+		return m, m.liveStreamRenderCmd()
+	}
+	next, changed := m.pause.applyEvent(msg.event, m.nowFn())
+	if !changed {
+		if msg.event.State == PauseStateResumed && msg.event.Mode == ResumeModeAbandon {
+			m.endLiveStretch()
+			m.refreshViewport()
+		}
+		return m, m.liveStreamRenderCmd()
+	}
+	wasPaused := m.pause.Paused
+	m.pause = next
+	// Re-budget before rendering: the banner's rows are charged in
+	// allocateChrome, which only runs from resize(), and nothing
+	// else on this path calls it — refreshAndScroll resizes only
+	// when the textarea's line count changed.
+	m.resize()
+	m.narratePauseTransition(wasPaused, next, msg.event.Mode)
+	m.refreshAndScroll()
+	return m, m.liveStreamRenderCmd()
+}
+
+// handleWakeMsg handles a host WakeRequested signal (R-WAKE-1..4).
+func (m *model) handleWakeMsg(msg wakeMsg) (tea.Model, tea.Cmd) {
+	if msg.src != m.wakeCh || msg.epoch != m.wakeSlot.epoch {
+		// From a listener a session switch has since released, on
+		// the outgoing agent's channel or before an A → B → A
+		// switch back to it (issue #355). No re-arm: current slot
+		// is untouched.
+		return m, nil
+	}
+	m.wakeSlot.delivered()
+	// Issue #7: suppress the noisy half when the queue has a
+	// pending entry; the wake subscription still re-issues.
+	if m.hasPendingQueueEntry() {
+		return m, m.wakeListener()
+	}
+	// Issue #375: an idle wake with queued inbox messages starts
+	// the same auto-continue turn a turn end does. Mid-turn wakes
+	// keep the existing path (turnDoneMsg drains at turn end),
+	// and an active operator hold blocks starting a new turn.
+	// When a turn starts (or the auto-continue cap row already
+	// explained why it did not), do not append a redundant wake
+	// system row (issue #376).
+	drainer, hasDrainer := m.opts.Agent.(InboxDrainer)
+	if !m.liveMode && !m.turnInFlight() && !m.pause.paused() && hasDrainer &&
+		m.opts.MidTurnInjectionMode == AutoContinueFromInbox &&
+		drainer.PendingInboxCount() > 0 {
+		histBefore := m.history.Len()
+		if cmd, started := m.maybeAutoContinue(); started {
+			return m, tea.Batch(m.wakeListener(), cmd)
+		}
+		if m.history.Len() > histBefore {
+			return m, m.wakeListener()
+		}
+	}
+	// Transient toast says "something wants attention"; the
+	// permanent one-line history entry outlives the 4s toast TTL
+	// so the operator can scroll back later and see when a bare
+	// wake fired (R-WAKE-2, issue #376).
+	//
+	// Neither may assert WHAT woke the agent: WakeRequester is a
+	// payload-free `<-chan struct{}` (go-steer/core-agent#802).
+	wakeText := "wake — signal received · /subagents for status"
+	if hasDrainer && !m.turnInFlight() && drainer.PendingInboxCount() == 0 {
+		wakeText = "wake — nothing queued · /subagents for status"
+	}
+	m.toast = "⚠ wake — something asked the agent to look now · /subagents for status"
+	m.toastSetAt = time.Now()
+	m.history.Append(Message{
+		Role: RoleSystem,
+		Text: wakeText,
+	})
+	m.refreshViewport()
+	return m, tea.Batch(m.wakeListener(), toastTick())
 }
