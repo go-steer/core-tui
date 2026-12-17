@@ -25,6 +25,10 @@ The wire protocol in [`docs/sse-event-stream-protocol.md`](./docs/sse-event-stre
 
 ## [Unreleased]
 
+## [0.32.1] — 2026-12-17
+
+Fix-only patch release covering PR #384: idle wakes with queued inbox reports now drain and start the `↻` auto-continue turn (R-WAKE-4), the wake transcript notice shrinks to a single line or is omitted when auto-continue runs (R-WAKE-2), and remote `/abandon` now closes a stuck live spinner stretch (#379). No exported API changes; `dev/api-breaks.txt` stays empty.
+
 ### Fixed
 
 - **Idle wakes with a queued inbox now start the `↻` auto-continue turn (R-WAKE-4, #375, #378).** Previously `maybeAutoContinue` only ran on turn end, so background subagent reports delivered to the inbox while an embedded TUI was idle sat until the operator typed another prompt. Idle wakes now drain and submit through the same auto-continue path (honoring `AutoContinueFromInbox`, `AutoContinueCap`, operator holds, and pending queue suppression).
