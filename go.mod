@@ -2,6 +2,8 @@ module github.com/go-steer/core-tui
 
 go 1.26.6
 
+toolchain go1.26.12
+
 require (
 	charm.land/bubbles/v2 v2.1.0
 	charm.land/bubbletea/v2 v2.0.6
