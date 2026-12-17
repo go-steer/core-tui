@@ -888,3 +888,107 @@ func TestPauseEvent_ReplayedBacklogIsSilentOnAPerTurnHost(t *testing.T) {
 		t.Error("the replay left the gate shut; the last frame was a resume")
 	}
 }
+
+// TestPauseEvent_AbandonEndsLiveStretch pins issue #379:
+// in liveMode, an operator inject arms spinnerActive (beginLiveStretch).
+// If the host never starts a turn (turn_state stays idle), a non-interrupt
+// pause followed by resumed{mode: abandon} prints "Abandoned the held work.
+// Agent is idle." and must close the live stretch so the spinner stops and
+// the in-progress block no longer renders a running turn.
+func TestPauseEvent_AbandonEndsLiveStretch(t *testing.T) {
+	agent := &pausableAgent{}
+	m := newModel(Options{Agent: agent})
+	m.liveMode = true
+	m.width = 80
+	m.height = 24
+	m.viewport.SetWidth(80)
+	m.pushedTurnState = TurnStateIdle
+
+	// Simulate operator inject arming the live spinner stretch while host stays idle.
+	if !m.beginLiveStretch() {
+		t.Fatal("setup: beginLiveStretch did not arm spinnerActive")
+	}
+	if !m.turnInFlight() {
+		t.Fatal("setup: expected turnInFlight=true after beginLiveStretch")
+	}
+
+	at := time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC)
+	// Non-interrupting hold (host was idle so Interrupted=false).
+	out, _ := m.Update(pauseEventMsg{
+		gen: m.sessionGen,
+		event: PauseEvent{
+			State:       PauseStatePaused,
+			Reason:      "operator-interrupt",
+			Interrupted: false,
+			At:          at,
+		},
+	})
+	m = out.(*model)
+	if !m.pause.paused() {
+		t.Fatal("setup: expected model to be paused")
+	}
+
+	// Operator runs /abandon -> host emits resumed{mode: abandon}.
+	out, _ = m.Update(pauseEventMsg{
+		gen: m.sessionGen,
+		event: PauseEvent{
+			State: PauseStateResumed,
+			Mode:  ResumeModeAbandon,
+			At:    at.Add(time.Second),
+		},
+	})
+	m = out.(*model)
+
+	if m.spinnerActive {
+		t.Errorf("spinnerActive = true after resumed{abandon}, want false")
+	}
+	if m.turnInFlight() {
+		t.Errorf("turnInFlight() = true after resumed{abandon}, want false")
+	}
+	if got := m.renderInProgress(); got != "" {
+		t.Errorf("renderInProgress = %q after resumed{abandon}, want empty", got)
+	}
+}
+
+// TestPauseEvent_AbandonEndsLiveStretchWhenPollBeatPush pins the push/poll
+// race where the 1s PauseState poll already cleared m.pause.Paused before
+// the SSE resumed{abandon} frame arrived (applyEvent returns changed=false).
+// The live stretch must still end AND rebuild chatTail so no frozen spinner
+// frame stays on screen.
+func TestPauseEvent_AbandonEndsLiveStretchWhenPollBeatPush(t *testing.T) {
+	agent := &pausableAgent{}
+	m := newModel(Options{Agent: agent})
+	m.liveMode = true
+	m.width = 80
+	m.height = 24
+	m.viewport.SetWidth(80)
+	m.pushedTurnState = TurnStateIdle
+
+	m.history.Append(Message{Role: RoleUser, Text: "what is 2+27?"})
+	if !m.beginLiveStretch() {
+		t.Fatal("setup: beginLiveStretch did not arm spinnerActive")
+	}
+	m.refreshViewport()
+	if len(m.chatTail) == 0 {
+		t.Fatal("setup: expected non-empty chatTail with spinner while live stretch is active")
+	}
+
+	// Poll already observed Paused=false before SSE resumed{abandon} arrived.
+	m.pause.Paused = false
+	out, _ := m.Update(pauseEventMsg{
+		gen: m.sessionGen,
+		event: PauseEvent{
+			State: PauseStateResumed,
+			Mode:  ResumeModeAbandon,
+			At:    time.Date(2026, 10, 13, 12, 0, 1, 0, time.UTC),
+		},
+	})
+	m = out.(*model)
+
+	if m.spinnerActive {
+		t.Errorf("spinnerActive = true after !changed resumed{abandon}, want false")
+	}
+	if len(m.chatTail) != 0 {
+		t.Errorf("chatTail = %q after !changed resumed{abandon}, want empty (spinner must not stay frozen)", m.chatTail)
+	}
+}
